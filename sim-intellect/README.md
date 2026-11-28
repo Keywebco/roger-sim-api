@@ -47,3 +47,10 @@ rented API brain).
 ## Active rulebook (added 2026-11-20)
 
 The loader now places the Immutable HumanCodex core first in the intellect prompt. Source: `Keywebco/sovereign-knowledge-os/knowledge/humancodex/HUMANCODEX-CORE.md` (raw GitHub, unauthenticated, like the other sources). If that fetch fails, the bundled copy `sim-intellect/humancodex-core.md` is used and the status lists "bundled copy used". The rulebook is enforced through prompt instructions (Hollow Vessel clearing, FACT / INFERENCE / ASSUMPTION / UNKNOWN labels, 95% Truth Gate), not a hard code-level gate. The Next-Xus Federation stack is GitHub, Google Drive, the Federation repositories, and the Immutable HumanCodex.
+
+## Hardening pass v2 (2026-11-28, additive)
+
+- `procedure.md`: new 1a (Vessel checklist), 4a (Calculated Divergence), 5a (tiered uncertainty), 5b (conflict resolution), 5c (Provenance Gate). Nothing existing was removed.
+- `agent-zero.js`: new `flagClaim` (keyword / exact-match flags: agreement-pleasing, flattery, procedural-bypass, hypothesis-as-fact, gate-misuse, provenance-chain-missing). Flags qualify a claim; they never reject. The private-memory and absolute-claim REJECT rules and the "not semantic verification" note are unchanged. The LLM second pass is untouched.
+- `evaluation-notes.md`: the four adversarial cases and their expected behaviour (documentation only, not loaded into the prompt).
+- `loader.js`, `server.js`: unchanged. `/sim/chat` still returns both `draft_answer` and the corrected `answer`.
