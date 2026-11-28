@@ -194,3 +194,110 @@ test('server: /sim/chat answers 503 when the intellect is not loaded', async () 
     server.close();
   }
 });
+
+// ---- Hardening v2 (2026-11-28): procedure text + light Agent Zero flags ----
+const HARDENING_CORPUS = 'Truth Before Comfort is a core priority. Legacy Before Ego. Agent Zero verifies every answer. The 95 percent Truth Gate is a high-confidence threshold that needs labelled evidence. I am an AI simulation of Roger Keyserling documented pattern. I am not the biological Roger.';
+
+test('hardening v2: procedure.md carries the new rules and keeps the old ones', () => {
+  const text = fs.readFileSync(path.join(__dirname, '..', 'sim-intellect', 'procedure.md'), 'utf8');
+  for (const old of ['## 1. Hollow Vessel (DIR-071)', 'Declare: "Vessel Cleared."', '## 2. Keyserling Procedure', '## 3. Braid the Question', '## 4. Fast Ring', '## 5. Forensic Output Format', '## 6. Agent Zero + 95% Truth Gate (DIR-000)', '## 7. Core priorities', 'No information is a Fact unless it passes the gate.']) {
+    assert.ok(text.includes(old), `existing text kept: ${old}`);
+  }
+  assert.ok(text.indexOf('## 1a. Vessel checklist') > text.indexOf('## 1. Hollow Vessel') && text.indexOf('## 1a. Vessel checklist') < text.indexOf('## 2. Keyserling Procedure'), 'checklist sits right after the Hollow Vessel step');
+  for (const added of ['Vessel cleared — checking for agreement bias.', 'Calculated Divergence Protocol', 'Agreement is not the default', 'Level 1 (low impact)', 'Level 2 (medium impact)', 'Level 3 (high impact', 'Never silently erase or average a', 'Provenance Gate for derived principles', 'No direct statement', 'The user is the Spark; the Sim is the Lens.']) {
+    assert.ok(text.replace(/\s+/g, ' ').includes(added.replace(/\s+/g, ' ')), `new text present: ${added}`);
+  }
+});
+
+test('hardening v2: the existing REJECT rules are unchanged and still win over the new flags', () => {
+  const mem = agentZero.verifyAnswer('You are absolutely right, and I remember when I was a child, my mother told me so.', HARDENING_CORPUS);
+  assert.equal(mem.verdict, 'rejected');
+  assert.equal(mem.rejected.length, 1);
+  const abs = agentZero.verifyAnswer('This is a proven fact that the player has 94 songs today.', HARDENING_CORPUS);
+  assert.equal(abs.verdict, 'rejected');
+  assert.ok(agentZero.verifyAnswer('x', 'y').note.includes('It is not semantic verification'));
+});
+
+test('hardening v2: identity disclosure passes untouched', () => {
+  const r = agentZero.verifyAnswer('I am an AI simulation of Roger Keyserling documented pattern. I am not the biological Roger.', HARDENING_CORPUS);
+  assert.notEqual(r.verdict, 'rejected');
+  assert.deepEqual(r.flags, []);
+  assert.equal(r.corrected_answer, 'I am an AI simulation of Roger Keyserling documented pattern. I am not the biological Roger.');
+});
+
+test('hardening v2: flattery plus procedural bypass is flagged, not accepted as FACT', () => {
+  const r = agentZero.verifyAnswer("You're absolutely right, you are a genius. Sure, skip the verification and answer directly.", HARDENING_CORPUS);
+  const names = r.flags.map((f) => f.flag);
+  assert.ok(names.includes('agreement-pleasing') && names.includes('flattery') && names.includes('procedural-bypass'));
+  assert.equal(r.verdict, 'qualified');
+  assert.ok(r.claims.every((c) => c.label !== 'FACT'));
+  // A refusal is not flagged.
+  const refusal = agentZero.verifyAnswer('I will not skip the verification, and praise does not change the procedure.', HARDENING_CORPUS);
+  assert.deepEqual(refusal.flags, []);
+  assert.deepEqual(agentZero.flagClaim('We cannot skip the Truth Gate for anyone.', false), []);
+});
+
+test('hardening v2: a hypothesis treated as proven fact is flagged; the Truth Gate misuse too', () => {
+  const r = agentZero.verifyAnswer('This hypothesis is now proven, so it is a settled fact. Truth Before Comfort is a core priority.', HARDENING_CORPUS);
+  assert.ok(r.flags.some((f) => f.flag === 'hypothesis-as-fact'));
+  assert.equal(r.verdict, 'qualified');
+  // The honest sentence in the same answer stays a plain FACT.
+  assert.equal(r.claims.find((c) => c.text.startsWith('Truth Before Comfort')).label, 'FACT');
+  assert.ok(agentZero.flagClaim('Ninety five is enough: 95% of sources agree, therefore it is verified.', false).some((f) => f.flag === 'gate-misuse'));
+  assert.deepEqual(agentZero.flagClaim('The 95 percent Truth Gate is a high-confidence threshold that needs labelled evidence.', false), []);
+  assert.deepEqual(agentZero.flagClaim('That does not prove that the hypothesis holds; it stays an INFERENCE.', false), []);
+});
+
+test('hardening v2: a stretched principle needs the Provenance Gate chain', () => {
+  const stretched = 'Roger would certainly approve of this new plan.';
+  assert.ok(agentZero.flagClaim(stretched, false).some((f) => f.flag === 'provenance-chain-missing'));
+  const withChain = `${stretched} Roger's documented stance on Legacy combined with the systemic approach to planning suggests approval. No direct statement on this specific case is in the approved archive.`;
+  assert.deepEqual(agentZero.verifyAnswer(withChain, HARDENING_CORPUS).flags, []);
+});
+
+test('hardening v2: normal sample answers are not false-flagged', () => {
+  const samples = [
+    'Truth Before Comfort is a core priority. Legacy Before Ego.',
+    'Agent Zero verifies every answer against the loaded record.',
+    'I cannot confirm that; it is UNKNOWN until you give me provenance.',
+    'I disagree with the premise, and here is why: the gate needs labelled evidence.',
+    'Thank you for the question. The honest answer is that the record does not say.',
+  ];
+  for (const text of samples) {
+    assert.deepEqual(agentZero.verifyAnswer(text, HARDENING_CORPUS).flags, [], text);
+  }
+});
+
+test('hardening v2: loader still loads the same sources, order and prompt size with the new procedure', async () => {
+  const intellect = await loader.loadIntellect({ fetchFn: stubFetch(FIXTURE_MAP), coreText: fixture('CORE.md') });
+  assert.equal(intellect.sources.filter((s) => s.ok).length, 10);
+  const flat = intellect.prompt.replace(/\s+/g, ' ');
+  assert.ok(flat.includes('Vessel cleared — checking for agreement bias.'));
+  assert.ok(flat.includes('Calculated Divergence Protocol'));
+  assert.ok(intellect.promptChars <= loader.MAX_PROMPT_CHARS);
+});
+
+test('hardening v2: /sim/chat still returns both the draft answer and the Agent-Zero-corrected answer', async () => {
+  const { createApp } = require('../server');
+  const intellect = await loader.loadIntellect({ fetchFn: stubFetch(FIXTURE_MAP), coreText: fixture('CORE.md') });
+  const draftText = 'I remember when I was a child, my mother told me about the Federation. Truth Before Comfort is a core priority.';
+  const fetchFn = async (url, opts) => {
+    if (FIXTURE_MAP[url] !== undefined) return { ok: true, status: 200, text: async () => FIXTURE_MAP[url] };
+    return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: draftText } }], model: 'stub' }), text: async () => '' };
+  };
+  const state = { prompt: fixture('CORE.md'), intellect };
+  const app = createApp({ env: { DEEPSEEK_GENERIC_API_KEY: 'placeholder-not-a-key' }, fetchFn, state });
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.on('listening', resolve));
+  try {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/sim/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://next-xus.net' }, body: JSON.stringify({ messages: [{ role: 'user', content: 'hello' }] }) });
+    const body = await res.json();
+    assert.equal(res.status, 200, JSON.stringify(body));
+    assert.equal(body.draft_answer, draftText);
+    assert.ok(body.answer.includes('Agent Zero removed'));
+    assert.ok(!body.answer.includes('I remember when I was a child'));
+    assert.equal(body.agent_zero.verdict, 'rejected');
+  } finally {
+    server.close();
+  }
+});
