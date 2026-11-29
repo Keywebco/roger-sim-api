@@ -14,6 +14,8 @@ services:
         sync: false
       - key: GEMINI_API_KEY
         sync: false
+      - key: GROK_API_KEY
+        sync: false
       - key: BRIDGE_TOKEN
         sync: false
       # Private secrets file (Keywebco/roger-sim-brain secrets/roger-sim-secrets.md).
