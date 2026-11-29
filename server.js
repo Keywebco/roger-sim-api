@@ -49,13 +49,17 @@ const PROVIDERS = {
   deepseek: { url: 'https://api.deepseek.com/v1/chat/completions', env: 'DEEPSEEK_GENERIC_API_KEY', model: 'deepseek-chat' },
   mimo: { url: 'https://api.xiaomimimo.com/v1/chat/completions', env: 'MIMO_API_KEY', model: 'mimo-v2.6-flash' },
   gemini: { url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', env: 'GEMINI_API_KEY', model: 'gemini-2.5-pro' },
-  grok: { url: 'https://api.x.ai/v1/chat/completions', env: 'GROK_API_KEY', model: 'grok-4.7' }
+  grok: { url: 'https://api.x.ai/v1/chat/completions', env: 'GROK_API_KEY', model: 'grok-4.7' },
+  // DeepAI is the one provider that is NOT OpenAI-compatible: its text API
+  // takes form-data with a `text` field, an `api-key` header, and answers
+  // {"output": "..."}. Handled by callDeepAI below, not by the generic loop.
+  deepai: { url: 'https://api.deepai.org/api/text-generator', env: 'DEEPAI_API_KEY', model: 'text-generator' }
 };
 
 function providerOrder(model) {
   const first = model === 'deepseek-chat' || model === 'deepseek' ? 'deepseek'
     : model === 'gemini' || model === 'gemini-pro' ? 'gemini' : 'mimo';
-  return [first, ...['mimo', 'deepseek', 'gemini', 'grok'].filter(name => name !== first)];
+  return [first, ...['mimo', 'deepseek', 'gemini', 'grok', 'deepai'].filter(name => name !== first)];
 }
 
 async function request(url, options = {}, timeoutMs = 15000, fetchFn = fetch) {
@@ -496,6 +500,27 @@ function createApp({ env = process.env, fetchFn = fetch, state = { prompt: '' } 
     res.json({ news, crypto, fetched_at: new Date().toISOString() });
   });
 
+  // DeepAI adapter — the one provider that is not OpenAI-compatible.
+  // POSTs form-data {text} to api.deepai.org/api/text-generator with an
+  // `api-key` header and returns the "output" string, or null. The system
+  // prompt and the user messages are joined into the single text field.
+  // Last in the chain; an old, weak model — better than silence when
+  // every other provider is down. API access needs a DeepAI Pro subscription.
+  async function callDeepAI(key, messages) {
+    const text = messages.map(m => `${m.role}: ${m.content}`).join('\n');
+    const form = new FormData();
+    form.append('text', text);
+    const res = await request('https://api.deepai.org/api/text-generator', {
+      method: 'POST',
+      headers: { 'api-key': key },
+      body: form,
+    }, 90000, fetchFn);
+    if (!res.ok) return null;
+    const data = await res.json();
+    const out = data && data.output;
+    return (typeof out === 'string' && out.trim()) ? out : null;
+  }
+
   // Non-streaming provider call, for /sim/chat and the optional Agent Zero
   // LLM pass. Same provider chain as chatCompletion; returns the full text
   // instead of piping a stream, so Agent Zero can check it before reply.
@@ -504,6 +529,13 @@ function createApp({ env = process.env, fetchFn = fetch, state = { prompt: '' } 
       const provider = PROVIDERS[name];
       const key = env[provider.env];
       if (!key) continue;
+      if (name === 'deepai') {
+        try {
+          const text = await callDeepAI(key, messages);
+          if (text) return { ok: true, provider: name, model: provider.model, text };
+        } catch (_error) { /* Try the next configured provider. */ }
+        continue;
+      }
       try {
         const upstream = await request(provider.url, {
           method: 'POST',
@@ -635,6 +667,18 @@ function createApp({ env = process.env, fetchFn = fetch, state = { prompt: '' } 
       const provider = PROVIDERS[name];
       const key = env[provider.env];
       if (!key) continue;
+      if (name === 'deepai') {
+        try {
+          const text = await callDeepAI(key, preparedMessages);
+          if (text) {
+            // DeepAI does not stream; answer as one non-streamed JSON body
+            // even when a stream was asked for — last resort, not a failure.
+            res.set('Cache-Control', 'no-store');
+            return res.json({ choices: [{ index: 0, message: { role: 'assistant', content: text }, finish_reason: 'stop' }] });
+          }
+        } catch (_error) { /* Try the next configured provider. */ }
+        continue;
+      }
       try {
         const upstream = await request(provider.url, {
           method: 'POST',
@@ -764,6 +808,16 @@ function createApp({ env = process.env, fetchFn = fetch, state = { prompt: '' } 
       const provider = PROVIDERS[name];
       const key = env[provider.env];
       if (!key) continue;
+      if (name === 'deepai') {
+        try {
+          const text = await callDeepAI(key, preparedMessages);
+          if (text) {
+            res.set('Cache-Control', 'no-store');
+            return res.json({ relay: 'proxy/sim', choices: [{ index: 0, message: { role: 'assistant', content: text }, finish_reason: 'stop' }] });
+          }
+        } catch (_error) { /* Try the next configured provider. */ }
+        continue;
+      }
       try {
         const upstream = await request(provider.url, {
           method: 'POST',
