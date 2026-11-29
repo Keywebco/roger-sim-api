@@ -49,7 +49,7 @@ const PROVIDERS = {
   deepseek: { url: 'https://api.deepseek.com/v1/chat/completions', env: 'DEEPSEEK_GENERIC_API_KEY', model: 'deepseek-chat' },
   mimo: { url: 'https://api.xiaomimimo.com/v1/chat/completions', env: 'MIMO_API_KEY', model: 'mimo-v2.6-flash' },
   gemini: { url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', env: 'GEMINI_API_KEY', model: 'gemini-2.5-pro' },
-  grok: { url: 'https://api.x.ai/v1/chat/completions', env: 'GROK_API_KEY', model: 'grok-4.7' },
+  grok: { url: 'https://api.x.ai/v1/chat/completions', env: 'XAI_API_KEY', model: 'grok-4.7' },
   // DeepAI is the one provider that is NOT OpenAI-compatible: its text API
   // takes form-data with a `text` field, an `api-key` header, and answers
   // {"output": "..."}. Handled by callDeepAI below, not by the generic loop.
