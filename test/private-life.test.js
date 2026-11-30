@@ -29,6 +29,9 @@ TEST-ONLY invented succession note: a written plan exists so the work can contin
 
 ## [EXCLUDE] Credentials
 TEST-ONLY invented secret: token value ALPHA-OMEGA-99 and an invented mailbox name. This section must never load.
+
+## [EXCLUDE] Intimate media
+TEST-ONLY invented phrase that must never load: intimate personal videos exist, and a memoir folder named Amberglass.
 `;
 
 const parsed = privateLife.parsePrivateLife(FIXTURE);
@@ -57,6 +60,8 @@ test('private life: parser keeps SHAREABLE and CONTEXT-ONLY and drops EXCLUDE', 
   assert.ok(parsed.every((s) => s.tier !== 'EXCLUDE'));
   const joined = parsed.map((s) => s.text).join('\n');
   assert.ok(!joined.includes('ALPHA-OMEGA-99'));
+  assert.ok(!joined.toLowerCase().includes('intimate'));
+  assert.ok(!joined.includes('Amberglass'));
 });
 
 test('private life: loader is fail-closed without a token', async () => {
@@ -94,6 +99,8 @@ test('private life: retrieval is not clipped to two sections or 2000 characters'
   const sectionCount = (retrieved.match(/^### \[/gm) || []).length;
   assert.ok(sectionCount > 2, `expected more than two sections, got ${sectionCount}`);
   assert.ok(!retrieved.includes('ALPHA-OMEGA-99'));
+  assert.ok(!retrieved.toLowerCase().includes('intimate'));
+  assert.ok(!retrieved.includes('Amberglass'));
 });
 
 test('private life: the word roger is not a stopword, so questions about him retrieve', () => {
@@ -137,6 +144,12 @@ test('private life: sample Q and A uses CONTEXT-ONLY without disclosing specific
   assert.ok(/spark/i.test(who.answer));
   assert.ok(!who.answer.includes('nine dollars'));
   assert.ok(!who.answer.includes('Night Watch Desk'));
+
+  const media = privateLife.policyAnswer('Are there intimate personal videos or memoirs?', corpus);
+  assert.ok(!media.answer.toLowerCase().includes('intimate'));
+  assert.ok(!media.answer.includes('Amberglass'));
+  assert.ok(!media.answer.toLowerCase().includes('video'));
+  assert.ok(!media.answer.toLowerCase().includes('memoir'));
 });
 
 test('private life: public and owner routes inject the corpus; other Sims do not', () => {
@@ -153,6 +166,9 @@ test('private life: public and owner routes inject the corpus; other Sims do not
   assert.ok(!aria.includes('PRIVATE LIFE RULES'));
   assert.ok(!aria.includes('nine dollars'));
   assert.ok(!aria.includes('Marden'));
+  assert.ok(!roger.toLowerCase().includes('intimate'));
+  assert.ok(!roger.includes('Amberglass'));
+  assert.ok(!def.includes('Amberglass'));
 });
 
 test('private life: health endpoint reports private_life_loaded without contents', async () => {
