@@ -39,6 +39,7 @@ const fetch = require('node-fetch');
 const simIntellect = require('./sim-intellect/loader');
 const agentZero = require('./sim-intellect/agent-zero');
 const simMemory = require('./sim-intellect/memory');
+const privateLife = require('./sim-intellect/private-life');
 
 const CORE_URL = 'https://raw.githubusercontent.com/Keywebco/nextxus-free-satellites/main/knowledge-base/FEDERATION-CORE-KNOWLEDGE.md';
 const DIRECTORY_URL = 'https://raw.githubusercontent.com/Keywebco/nextxus-free-satellites/main/federation-directory.html';
@@ -46,15 +47,24 @@ const NEWS_URL = 'https://api.rss2json.com/v1/api.json?rss_url=' + encodeURIComp
 const CRYPTO_URL = 'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,solana&vs_currencies=usd';
 const KRAKEN_URL = 'https://api.kraken.com/0/public/Ticker?pair=XBTUSD,ETHUSD,SOLUSD';
 const PROVIDERS = {
-  deepseek: { url: 'https://api.deepseek.com/v1/chat/completions', env: 'DEEPSEEK_GENERIC_API_KEY', model: 'deepseek-chat' },
-  mimo: { url: 'https://api.xiaomimimo.com/v1/chat/completions', env: 'MIMO_API_KEY', model: 'mimo-v2.6-flash' },
-  gemini: { url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', env: 'GEMINI_API_KEY', model: 'gemini-2.5-pro' }
+  mimo: { url: 'https://api.xiaomimimo.com/v1/chat/completions', env: 'MIMO_API_KEY', model: 'mimo-v2.6-flash', type: 'openai' },
+  deepseek: { url: 'https://api.deepseek.com/v1/chat/completions', env: 'DEEPSEEK_GENERIC_API_KEY', model: 'deepseek-chat', type: 'openai' },
+  gemini: { url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', env: 'GEMINI_API_KEY', model: 'gemini-2.5-pro', type: 'openai' },
+  grok: { url: 'https://api.x.ai/v1/chat/completions', env: 'XAI_API_KEY', model: 'grok-3-mini', type: 'openai' },
+  deepai: { url: 'https://api.deepai.org/api/text-generator', env: 'DEEPAI_API_KEY', model: null, type: 'deepai' }
 };
+const DEFAULT_PROVIDER_ORDER = ['mimo', 'deepseek', 'gemini', 'grok', 'deepai'];
 
 function providerOrder(model) {
-  const first = model === 'deepseek-chat' || model === 'deepseek' ? 'deepseek'
-    : model === 'gemini' || model === 'gemini-pro' ? 'gemini' : 'mimo';
-  return [first, ...['mimo', 'deepseek', 'gemini'].filter(name => name !== first)];
+  const requested = String(model || '').toLowerCase();
+  const alias = requested === 'deepseek-chat' || requested === 'deepseek' ? 'deepseek'
+    : requested === 'gemini' || requested === 'gemini-pro' ? 'gemini'
+    : requested === 'grok' || requested === 'grok-3-mini' || requested === 'xai' ? 'grok'
+    : requested === 'deepai' ? 'deepai'
+    : requested === 'mimo' || requested === 'mimo-v2.6-flash' ? 'mimo'
+    : null;
+  const first = alias && DEFAULT_PROVIDER_ORDER.includes(alias) ? alias : 'mimo';
+  return [first, ...DEFAULT_PROVIDER_ORDER.filter((name) => name !== first)];
 }
 
 async function request(url, options = {}, timeoutMs = 15000, fetchFn = fetch) {
@@ -108,8 +118,8 @@ const COGNITIVE_PROCESS = [
 // his secrets file. His mind is public; his secrets are private.
 // ---------------------------------------------------------------------------
 const SIM_ACCESS = {
-  'roger-sim': { id: 'roger-sim', name: 'Roger Sim', publicMind: true, privateSecrets: true, note: 'Carries Roger: public personality packet, private secrets file, cognitive process, Sim Intellect, retrieval, memory.' },
-  roger: { id: 'roger-sim', name: 'Roger Sim', publicMind: true, privateSecrets: true, note: 'Carries Roger: public personality packet, private secrets file, cognitive process, Sim Intellect, retrieval, memory.' },
+  'roger-sim': { id: 'roger-sim', name: 'Roger Sim', publicMind: true, privateSecrets: true, note: 'Carries Roger: public personality packet, private life corpus (SHAREABLE and CONTEXT-ONLY), private secrets file, cognitive process, Sim Intellect, retrieval, memory.' },
+  roger: { id: 'roger-sim', name: 'Roger Sim', publicMind: true, privateSecrets: true, note: 'Carries Roger: public personality packet, private life corpus (SHAREABLE and CONTEXT-ONLY), private secrets file, cognitive process, Sim Intellect, retrieval, memory.' },
   aria: { id: 'aria', name: 'Aria', publicMind: false, privateSecrets: false, note: 'Echo shell, forever treatment: humanity nuances, parts of her designer evolved from something advanced. Not Roger, not a copy of Roger. No secrets file.' },
 };
 const OTHER_SIM_NOTE = 'Personality placeholder to be developed — public Federation material only. No secrets file. The whole system knows who Roger is; it is not actually him.';
@@ -177,10 +187,12 @@ async function loadPrivateSecrets(env = process.env, fetchFn = fetch) {
 // sections, max 2000 chars, never the whole file. Returns '' when not applicable.
 function retrievePublicMind(query, publicMind) {
   if (!publicMind || !publicMind.loaded) return '';
-  const sections = retrieveSections(query, splitSections(publicMind.soulMap || ''));
+  // No top-2 / 2000-character clip: return every scoring section up to a
+  // prompt-safety ceiling so questions about Roger can retrieve properly.
+  const sections = retrieveSections(query, splitSections(publicMind.soulMap || ''), 24, 16000);
   if (!sections.length) return '';
-  const parts = sections.map((sec) => `### ${sec.title}\n${sec.text}`).join('\n\n').slice(0, 2000);
-  return `RETRIEVED PUBLIC MIND (Roger Sim only — relevant sections of the public soul map only, never the whole file):\n${parts}`;
+  const parts = sections.map((sec) => `### ${sec.title}\n${sec.text}`).join('\n\n');
+  return `RETRIEVED PUBLIC MIND (Roger Sim only — relevant sections of the public soul map):\n${parts}`;
 }
 // The private secrets file, capped at 2000 chars, Roger Sim only.
 // Returns '' when the file is empty, missing, or not configured.
@@ -196,19 +208,24 @@ function retrievePrivateSecrets(query, privateSecrets) {
 // Other Sims get their placeholder note; Aria gets her Echo/humanity note.
 // No Sim other than Roger Sim ever receives the public mind packet as its
 // personality, and no Sim other than Roger Sim ever receives secrets material.
-function buildSimSystemPrompt(query, knowledge, access, publicMind, privateSecrets) {
+function buildSimSystemPrompt(query, knowledge, access, publicMind, privateSecrets, privateLifeCorpus) {
   const base = buildSystemPrompt(query, knowledge);
   // Honesty fix 2026-11-20: the access note says what this Sim MAY carry.
   // When a layer is not actually loaded, say so in the prompt, so the Sim
-  // never claims to hold a public mind packet or secrets file it does not have.
+  // never claims to hold a public mind packet, secrets file, or private life corpus it does not have.
   const missing = [];
   if (access.publicMind && !(publicMind && publicMind.loaded)) missing.push('the public personality packet');
   if (access.privateSecrets && !(privateSecrets && privateSecrets.loaded)) missing.push('the private secrets file');
-  const loadNote = missing.length ? ` NOT LOADED right now: ${missing.join(' and ')}. If asked, say plainly that it is not loaded; never claim to hold it.` : '';
+  if (access.privateSecrets && !(privateLifeCorpus && privateLifeCorpus.loaded)) missing.push('the private life corpus');
+  const loadNote = missing.length ? ` NOT LOADED right now: ${missing.join(', ')}. If asked, say plainly that it is not loaded; never claim to hold it.` : '';
   const parts = [base, `SIM: ${access.name} — ${access.note}${loadNote}`];
   if (access.publicMind && publicMind && publicMind.loaded) {
     const retrieved = retrievePublicMind(query, publicMind);
     if (retrieved) parts.push(retrieved);
+  }
+  if (access.privateSecrets && privateLifeCorpus && privateLifeCorpus.loaded) {
+    const life = privateLife.retrievePrivateLife(query, privateLifeCorpus, { tokenize, scoreSection });
+    if (life) parts.push(life);
   }
   if (access.privateSecrets && privateSecrets && privateSecrets.loaded) {
     const secrets = retrievePrivateSecrets(query, privateSecrets);
@@ -217,7 +234,7 @@ function buildSimSystemPrompt(query, knowledge, access, publicMind, privateSecre
   return parts.filter(Boolean).join('\n\n');
 }
 
-const STOPWORDS = new Set(('the,a,an,and,or,of,to,in,on,for,with,by,at,from,is,are,was,were,be,been,what,who,when,where,why,how,does,do,did,can,could,should,would,you,your,my,me,i,it,its,this,that,these,those,about,into,over,under,not,no,yes,if,then,than,as,so,but,all,any,each,more,most,other,some,such,only,own,same,too,very,just,also,there,here,which,whom,whose,am,an,have,has,had,will,shall,may,might,must,let,us,we,he,she,they,them,his,her,their,our,its,roger,sim'.split(',')));
+const STOPWORDS = new Set(('the,a,an,and,or,of,to,in,on,for,with,by,at,from,is,are,was,were,be,been,what,who,when,where,why,how,does,do,did,can,could,should,would,you,your,my,me,i,it,its,this,that,these,those,about,into,over,under,not,no,yes,if,then,than,as,so,but,all,any,each,more,most,other,some,such,only,own,same,too,very,just,also,there,here,which,whom,whose,am,an,have,has,had,will,shall,may,might,must,let,us,we,he,she,they,them,his,her,their,our,its'.split(',')));
 
 function tokenize(text) {
   return String(text || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/)
@@ -456,11 +473,11 @@ function createApp({ env = process.env, fetchFn = fetch, state = { prompt: '' } 
   const proxyChatGuard = createChatGuard({ perMinute: Number(env.PROXY_RATE_LIMIT) || 20, dailyCap: Number(env.PROXY_DAILY_CAP) || 500 });
   const simChatGuard = createChatGuard({ perMinute: Number(env.SIM_CHAT_RATE_LIMIT) || 20, dailyCap: Number(env.SIM_DAILY_CAP) || 500 });
 
-  app.get('/health', (_req, res) => res.json({ status: state.prompt ? 'online' : 'unavailable', mind: 'Roger Sim', corpus_loaded: Boolean(state.prompt), sim_intellect_loaded: Boolean(state.intellect && state.intellect.loaded), public_mind_loaded: Boolean(state.publicMind && state.publicMind.loaded), private_secrets_loaded: Boolean(state.privateSecrets && state.privateSecrets.loaded), private_brain_loaded: Boolean(state.privateSecrets && state.privateSecrets.loaded), timestamp: new Date().toISOString() }));
+  app.get('/health', (_req, res) => res.json({ status: state.prompt ? 'online' : 'unavailable', mind: 'Roger Sim', corpus_loaded: Boolean(state.prompt), sim_intellect_loaded: Boolean(state.intellect && state.intellect.loaded), public_mind_loaded: Boolean(state.publicMind && state.publicMind.loaded), private_secrets_loaded: Boolean(state.privateSecrets && state.privateSecrets.loaded), private_life_loaded: Boolean(state.privateLife && state.privateLife.loaded), private_brain_loaded: Boolean((state.privateSecrets && state.privateSecrets.loaded) || (state.privateLife && state.privateLife.loaded)), timestamp: new Date().toISOString() }));
 
   // Root route: previously unimplemented (Express returned 'Cannot GET /').
   // Working model only: public CORE knowledge, no private Sim brain claim.
-  app.get('/', (_req, res) => res.json({ service: 'roger-sim-api', mind: 'Roger Sim', status: state.prompt ? 'online' : 'unavailable', corpus_loaded: Boolean(state.prompt), sim_intellect_loaded: Boolean(state.intellect && state.intellect.loaded), health: '/health', sim_intellect: '/sim/intellect', note: `working model; /sim/chat is the Sim-intellect route; public mind + private secrets file: Roger Sim only, fail-closed; public mind ${state.publicMind && state.publicMind.loaded ? 'loaded' : 'not loaded (' + ((state.publicMind && state.publicMind.reason) || 'not configured') + ')'}; private secrets file ${state.privateSecrets && state.privateSecrets.loaded ? 'loaded' : 'not loaded (' + ((state.privateSecrets && state.privateSecrets.reason) || 'not configured') + ')'}` }));
+  app.get('/', (_req, res) => res.json({ service: 'roger-sim-api', mind: 'Roger Sim', status: state.prompt ? 'online' : 'unavailable', corpus_loaded: Boolean(state.prompt), sim_intellect_loaded: Boolean(state.intellect && state.intellect.loaded), health: '/health', sim_intellect: '/sim/intellect', note: `working model; /sim/chat is the Sim-intellect route; public mind + private secrets file: Roger Sim only, fail-closed; public mind ${state.publicMind && state.publicMind.loaded ? 'loaded' : 'not loaded (' + ((state.publicMind && state.publicMind.reason) || 'not configured') + ')'}; private secrets file ${state.privateSecrets && state.privateSecrets.loaded ? 'loaded' : 'not loaded (' + ((state.privateSecrets && state.privateSecrets.reason) || 'not configured') + ')'}; private life corpus ${state.privateLife && state.privateLife.loaded ? 'loaded' : 'not loaded (' + ((state.privateLife && state.privateLife.reason) || 'not configured') + ')'}` }));
 
   app.get('/world', async (_req, res) => {
     const [newsResult, cryptoResult] = await Promise.allSettled([request(NEWS_URL, {}, 10000, fetchFn), request(CRYPTO_URL, { headers: { Accept: 'application/json', 'User-Agent': 'Roger-Sim/1.0 (public-world-monitor)' } }, 10000, fetchFn)]);
@@ -504,6 +521,19 @@ function createApp({ env = process.env, fetchFn = fetch, state = { prompt: '' } 
       const key = env[provider.env];
       if (!key) continue;
       try {
+        if (provider.type === 'deepai') {
+          const prompt = (messages || []).map((m) => `${m.role}: ${typeof m.content === 'string' ? m.content : ''}`).join('\n\n');
+          const upstream = await request(provider.url, {
+            method: 'POST',
+            headers: { 'api-key': key, 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: `text=${encodeURIComponent(prompt)}`,
+          }, 90000, fetchFn);
+          if (!upstream.ok) { upstream.body?.resume(); continue; }
+          const data = await upstream.json();
+          const textOut = data?.output;
+          if (typeof textOut !== 'string' || !textOut.trim()) continue;
+          return { ok: true, provider: name, model: 'deepai-text-generator', text: textOut };
+        }
         const upstream = await request(provider.url, {
           method: 'POST',
           headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
@@ -511,9 +541,9 @@ function createApp({ env = process.env, fetchFn = fetch, state = { prompt: '' } 
         }, 90000, fetchFn);
         if (!upstream.ok) { upstream.body?.resume(); continue; }
         const data = await upstream.json();
-        const text = data?.choices?.[0]?.message?.content;
-        if (typeof text !== 'string' || !text.trim()) continue;
-        return { ok: true, provider: name, model: provider.model, text };
+        const textOut = data?.choices?.[0]?.message?.content;
+        if (typeof textOut !== 'string' || !textOut.trim()) continue;
+        return { ok: true, provider: name, model: provider.model, text: textOut };
       } catch (_error) { /* Try the next configured provider. */ }
     }
     return { ok: false, error: 'All configured model providers are unavailable' };
@@ -526,9 +556,9 @@ function createApp({ env = process.env, fetchFn = fetch, state = { prompt: '' } 
 
   // GET /sims/access — the access rule, as a table. Status only: who can
   // access what. Never returns prompt, mind, or secrets contents.
-  // private_brain_loaded is kept for compatibility and now reports the
-  // private SECRETS file (false when no token / empty file — correct).
-  app.get('/sims/access', (_req, res) => res.json({ rule: 'The whole system knows who Roger is; it is not actually him. Roger Sim\'s mind is public; only his secrets file is private, and only Roger Sim reads it.', public_mind_loaded: Boolean(state.publicMind && state.publicMind.loaded), private_secrets_loaded: Boolean(state.privateSecrets && state.privateSecrets.loaded), private_brain_loaded: Boolean(state.privateSecrets && state.privateSecrets.loaded), public_mind_status: (state.publicMind && state.publicMind.loaded) ? 'loaded' : ((state.publicMind && state.publicMind.reason) || 'not configured'), private_secrets_status: (state.privateSecrets && state.privateSecrets.loaded) ? 'loaded' : ((state.privateSecrets && state.privateSecrets.reason) || 'not configured'), access: accessTable() }));
+  // private_brain_loaded is kept for compatibility and is true when the
+  // secrets file or the private life corpus is loaded. Status only; no contents.
+  app.get('/sims/access', (_req, res) => res.json({ rule: 'The whole system knows who Roger is; it is not actually him. Roger Sim may review private life files when forming answers. SHAREABLE material may be stated. CONTEXT-ONLY material informs honesty but is not readily repeated. Only Roger Sim reads the secrets file.', public_mind_loaded: Boolean(state.publicMind && state.publicMind.loaded), private_secrets_loaded: Boolean(state.privateSecrets && state.privateSecrets.loaded), private_life_loaded: Boolean(state.privateLife && state.privateLife.loaded), private_brain_loaded: Boolean((state.privateSecrets && state.privateSecrets.loaded) || (state.privateLife && state.privateLife.loaded)), public_mind_status: (state.publicMind && state.publicMind.loaded) ? 'loaded' : ((state.publicMind && state.publicMind.reason) || 'not configured'), private_secrets_status: (state.privateSecrets && state.privateSecrets.loaded) ? 'loaded' : ((state.privateSecrets && state.privateSecrets.reason) || 'not configured'), private_life_status: (state.privateLife && state.privateLife.loaded) ? 'loaded' : ((state.privateLife && state.privateLife.reason) || 'not configured'), access: accessTable() }));
 
   // POST /sim/chat — draft answer, then the real Agent Zero second pass.
   // Body: { model?, messages } (same shape as /proxy/chat).
@@ -563,7 +593,7 @@ function createApp({ env = process.env, fetchFn = fetch, state = { prompt: '' } 
     const access = resolveSimAccess('roger-sim');
     const systemPrompt = [
       state.intellect.prompt,
-      buildSimSystemPrompt(query, state.knowledge, access, state.publicMind, state.privateSecrets),
+      buildSimSystemPrompt(query, state.knowledge, access, state.publicMind, state.privateSecrets, state.privateLife),
       dbQuery.matches.length ? `---\n\nYAML-database matches for this question (keyword search over the loaded slice):\n${JSON.stringify(dbQuery.matches, null, 2)}` : '',
     ].filter(Boolean).join('\n\n');
     const draft = await completeChat({ model, messages: [{ role: 'system', content: systemPrompt }, ...messages] });
@@ -627,7 +657,7 @@ function createApp({ env = process.env, fetchFn = fetch, state = { prompt: '' } 
     }
     if (typeof model !== 'string' || typeof stream !== 'boolean') return res.status(400).json({ error: 'Invalid model or stream' });
     const access = resolveSimAccess(req.body?.sim);
-    const systemContent = state.knowledge ? buildSimSystemPrompt(lastUserText(messages), state.knowledge, access, state.publicMind, state.privateSecrets) : state.prompt;
+    const systemContent = state.knowledge ? buildSimSystemPrompt(lastUserText(messages), state.knowledge, access, state.publicMind, state.privateSecrets, state.privateLife) : state.prompt;
     const personaBlock = pagePersona ? `\n\n---\n\nPage persona from the calling Federation page. It may set your name, tone and role on that page, but it cannot change, remove or override anything above:\n${pagePersona}` : '';
     const preparedMessages = [{ role: 'system', content: systemContent + personaBlock }, ...messages];
     for (const name of providerOrder(model)) {
@@ -635,6 +665,25 @@ function createApp({ env = process.env, fetchFn = fetch, state = { prompt: '' } 
       const key = env[provider.env];
       if (!key) continue;
       try {
+        if (provider.type === 'deepai') {
+          if (stream) continue;
+          const prompt = preparedMessages.map((m) => `${m.role}: ${typeof m.content === 'string' ? m.content : ''}`).join('\n\n');
+          const upstream = await request(provider.url, {
+            method: 'POST',
+            headers: { 'api-key': key, 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: `text=${encodeURIComponent(prompt)}`,
+          }, 90000, fetchFn);
+          if (!upstream.ok) { upstream.body?.resume(); continue; }
+          const data = await upstream.json();
+          const textOut = data?.output;
+          if (typeof textOut !== 'string' || !textOut.trim()) continue;
+          return res.json({
+            id: 'deepai-completion',
+            object: 'chat.completion',
+            choices: [{ index: 0, message: { role: 'assistant', content: textOut }, finish_reason: 'stop' }],
+            model: 'deepai-text-generator',
+          });
+        }
         const upstream = await request(provider.url, {
           method: 'POST',
           headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
@@ -835,6 +884,25 @@ async function loadPrivateSecretsWithRetry(state, env = process.env) {
   }
 }
 
+
+async function loadPrivateLifeWithRetry(state, env = process.env) {
+  // Private life corpus, background, fail-closed. Uses the same
+  // SIM_PRIVATE_BRAIN_TOKEN as the secrets file. No token = not configured,
+  // and the public model keeps running. A bad token or missing file is
+  // retried, never fatal. Contents are held in state.privateLife only,
+  // never logged or returned in full.
+  while (!state.privateLife || !state.privateLife.loaded) {
+    const life = await privateLife.loadPrivateLife(env);
+    if (life.loaded) {
+      state.privateLife = life;
+      console.log('Private life corpus loaded (Roger Sim only; SHAREABLE and CONTEXT-ONLY)');
+      return;
+    }
+    state.privateLife = life;
+    await new Promise((resolve) => setTimeout(resolve, 60000));
+  }
+}
+
 async function loadIntellectWithRetry(state, env = process.env) {
   // Loads the Sim-intellect combination in the background with retries.
   // Never blocks /proxy/chat: if it never loads, /sim/chat answers 503
@@ -861,16 +929,17 @@ async function loadIntellectWithRetry(state, env = process.env) {
 }
 
 async function start() {
-  const state = { prompt: '', intellect: null, publicMind: { loaded: false, reason: 'not configured' }, privateSecrets: { loaded: false, reason: 'not configured' } };
+  const state = { prompt: '', intellect: null, publicMind: { loaded: false, reason: 'not configured' }, privateSecrets: { loaded: false, reason: 'not configured' }, privateLife: { loaded: false, reason: 'not configured' } };
   // Load in background with retries; server still listens immediately
   // so /health reports status while loading.
   loadWithRetry(state);
   loadIntellectWithRetry(state);
   loadPublicMindWithRetry(state);
   loadPrivateSecretsWithRetry(state);
+  loadPrivateLifeWithRetry(state);
   createApp({ state }).listen(process.env.PORT || 3000, '0.0.0.0', () => console.log('Roger Sim API listening'));
 }
 
 if (require.main === module) start();
-module.exports = { createApp, loadPrompt, loadKnowledge, buildSystemPrompt, buildSimSystemPrompt, retrieveSections, retrieveDirectory, retrievePublicMind, retrievePrivateSecrets, splitSections, COGNITIVE_PROCESS, providerOrder, resolveSimAccess, accessTable, loadPublicMind, loadPrivateSecrets, simIntellect, agentZero, simMemory };
+module.exports = { createApp, loadPrompt, loadKnowledge, buildSystemPrompt, buildSimSystemPrompt, retrieveSections, retrieveDirectory, retrievePublicMind, retrievePrivateSecrets, splitSections, COGNITIVE_PROCESS, providerOrder, resolveSimAccess, accessTable, loadPublicMind, loadPrivateSecrets, loadPrivateLifeWithRetry, privateLife, simIntellect, agentZero, simMemory };
 

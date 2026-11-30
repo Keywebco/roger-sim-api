@@ -14,10 +14,19 @@ services:
         sync: false
       - key: GEMINI_API_KEY
         sync: false
+      - key: XAI_API_KEY
+        sync: false
+      - key: DEEPAI_API_KEY
+        sync: false
       - key: BRIDGE_TOKEN
         sync: false
-      # Private secrets file (Keywebco/roger-sim-brain secrets/roger-sim-secrets.md).
+      # Private secrets file (secrets/roger-sim-secrets.md) and private life
+      # corpus (corpus/roger-private-life.md) in Keywebco/roger-sim-brain.
       # Value: a GitHub fine-grained token, read-only Contents on roger-sim-brain.
-      # Roger sets it in the Render dashboard; never commit a value.
+      # Roger creates the token and pastes it in the Render dashboard; never commit a value.
       - key: SIM_PRIVATE_BRAIN_TOKEN
+        sync: false
+      # Optional git ref for the private corpus fetch. Default is main.
+      # Set this to the corpus branch name until that branch is merged.
+      - key: SIM_PRIVATE_BRAIN_REF
         sync: false
