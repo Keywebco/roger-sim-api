@@ -161,7 +161,8 @@ test('server: /sims/access and /health report the split rule, never contents', a
     const access = await (await fetch(`${base}/sims/access`)).json();
     assert.equal(access.access.length, 3);
     assert.ok(access.rule.includes('not actually him'));
-    assert.ok(access.rule.includes('mind is public'));
+    assert.ok(access.rule.includes('CONTEXT-ONLY'));
+    assert.equal(access.private_life_loaded, false);
     assert.equal(access.private_brain_loaded, false);
     assert.equal(access.private_secrets_loaded, false);
     assert.equal(access.public_mind_loaded, false);
@@ -170,6 +171,7 @@ test('server: /sims/access and /health report the split rule, never contents', a
     assert.equal(health.private_brain_loaded, false);
     assert.equal(health.private_secrets_loaded, false);
     assert.equal(health.public_mind_loaded, false);
+    assert.equal(health.private_life_loaded, false);
     assert.equal(health.status, 'online');
     // /proxy/chat with no provider keys: same as main (502), sim param accepted.
     const proxy = await fetch(`${base}/proxy/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://next-xus.net' }, body: JSON.stringify({ sim: 'aria', messages: [{ role: 'user', content: 'hello' }] }) });
@@ -187,6 +189,8 @@ test('honesty: Roger Sim prompt flags an unloaded secrets file', () => {
   const notLoaded = server.buildSimSystemPrompt('alpha', knowledge, access, { loaded: false }, { loaded: false });
   assert.ok(notLoaded.includes('NOT LOADED right now'));
   assert.ok(notLoaded.includes('the private secrets file'));
-  const loaded = server.buildSimSystemPrompt('alpha', knowledge, access, { loaded: true, soulMap: '# S\nalpha' }, { loaded: true, secrets: 'PLACEHOLDER' });
+  assert.ok(notLoaded.includes('the private life corpus'));
+  const loadedLife = { loaded: true, sections: [], text: '## [SHAREABLE] Who he is\nalpha' };
+  const loaded = server.buildSimSystemPrompt('alpha', knowledge, access, { loaded: true, soulMap: '# S\nalpha' }, { loaded: true, secrets: 'PLACEHOLDER' }, loadedLife);
   assert.ok(!loaded.includes('NOT LOADED right now'));
 });
