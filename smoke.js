@@ -8,7 +8,6 @@ const {
   retrieveDirectory, splitSections, COGNITIVE_PROCESS, createApp,
 } = require('./server.js');
 const { loadIntellect } = require('./sim-intellect/loader');
-const nodeFetch = require('node-fetch');
 
 (async () => {
   // 1. Cognitive process contains all six required steps, in order.
@@ -50,7 +49,7 @@ const nodeFetch = require('node-fetch');
   console.log('directory hits for "Ring of Twelve":', dirHits.slice(0, 3));
 
   // 5. Sim Intellect: real public fetches, all 9 sources.
-  const intellect = await loadIntellect({ fetchFn: nodeFetch, coreText: knowledge.core });
+  const intellect = await loadIntellect({ fetchFn: fetch, coreText: knowledge.core });
   const okCount = intellect.sources.filter((s) => s.ok).length;
   console.log(`intellect: ${okCount}/${intellect.sources.length} sources, prompt ${intellect.promptChars} chars, parts 1/2/3 = ${intellect.parts[1]}/${intellect.parts[2]}/${intellect.parts[3]}`);
   assert.equal(intellect.loaded, true);

@@ -35,7 +35,6 @@
 
 const express = require('express');
 const cors = require('cors');
-const fetch = require('node-fetch');
 const simIntellect = require('./sim-intellect/loader');
 const agentZero = require('./sim-intellect/agent-zero');
 const simMemory = require('./sim-intellect/memory');
