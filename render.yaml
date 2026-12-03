@@ -8,6 +8,10 @@ services:
     envVars:
       - key: GITHUB_TOKEN
         sync: false
+      # DeepSeek: DEEPSEEK_API_KEY is the one Federation name; the older
+      # DEEPSEEK_GENERIC_API_KEY is still read as a fallback until Roger moves it.
+      - key: DEEPSEEK_API_KEY
+        sync: false
       - key: DEEPSEEK_GENERIC_API_KEY
         sync: false
       - key: MIMO_API_KEY

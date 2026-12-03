@@ -48,9 +48,11 @@ const CRYPTO_URL = 'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,et
 const KRAKEN_URL = 'https://api.kraken.com/0/public/Ticker?pair=XBTUSD,ETHUSD,SOLUSD';
 const PROVIDERS = {
   mimo: { url: 'https://api.xiaomimimo.com/v1/chat/completions', env: 'MIMO_API_KEY', model: 'mimo-v2.6-flash', type: 'openai' },
-  deepseek: { url: 'https://api.deepseek.com/v1/chat/completions', env: 'DEEPSEEK_GENERIC_API_KEY', model: 'deepseek-chat', type: 'openai' },
+  // DeepSeek: DEEPSEEK_API_KEY is the one Federation name (Pontus, Nov 30);
+  // DEEPSEEK_GENERIC_API_KEY is the older Roger Sim name, still read as a fallback.
+  deepseek: { url: 'https://api.deepseek.com/v1/chat/completions', env: 'DEEPSEEK_API_KEY', envFallback: 'DEEPSEEK_GENERIC_API_KEY', model: 'deepseek-chat', type: 'openai' },
   gemini: { url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', env: 'GEMINI_API_KEY', model: 'gemini-2.5-pro', type: 'openai' },
-  grok: { url: 'https://api.x.ai/v1/chat/completions', env: 'XAI_API_KEY', model: 'grok-3-mini', type: 'openai' },
+  grok: { url: 'https://api.x.ai/v1/chat/completions', env: 'XAI_API_KEY', model: 'grok-4.7', type: 'openai' },
   deepai: { url: 'https://api.deepai.org/api/text-generator', env: 'DEEPAI_API_KEY', model: null, type: 'deepai' }
 };
 const DEFAULT_PROVIDER_ORDER = ['mimo', 'deepseek', 'gemini', 'grok', 'deepai'];
@@ -59,12 +61,35 @@ function providerOrder(model) {
   const requested = String(model || '').toLowerCase();
   const alias = requested === 'deepseek-chat' || requested === 'deepseek' ? 'deepseek'
     : requested === 'gemini' || requested === 'gemini-pro' ? 'gemini'
-    : requested === 'grok' || requested === 'grok-3-mini' || requested === 'xai' ? 'grok'
+    : requested === 'grok' || requested === 'grok-4.7' || requested === 'grok-3-mini' || requested === 'xai' ? 'grok'
     : requested === 'deepai' ? 'deepai'
     : requested === 'mimo' || requested === 'mimo-v2.6-flash' ? 'mimo'
     : null;
   const first = alias && DEFAULT_PROVIDER_ORDER.includes(alias) ? alias : 'mimo';
   return [first, ...DEFAULT_PROVIDER_ORDER.filter((name) => name !== first)];
+}
+
+// The key for one provider leg, or '' when unset. Reads the primary env name,
+// then the legacy fallback name if the provider declares one. Never logged.
+function providerKey(provider, env = process.env) {
+  return env[provider.env] || (provider.envFallback ? env[provider.envFallback] : '') || '';
+}
+
+// DeepAI is the one leg that is not OpenAI-compatible: it takes a form field
+// `text` (sent url-encoded, which node-fetch v2 supports; a global FormData
+// object is NOT serialized by node-fetch v2) with an `api-key` header and
+// answers {"output": "..."}. Returns the text, or null on any failure.
+async function callDeepAI(provider, key, messages, fetchFn = fetch, timeoutMs = 90000) {
+  const prompt = (messages || []).map((m) => `${m.role}: ${typeof m.content === 'string' ? m.content : ''}`).join('\n\n');
+  const upstream = await request(provider.url, {
+    method: 'POST',
+    headers: { 'api-key': key, 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: `text=${encodeURIComponent(prompt)}`,
+  }, timeoutMs, fetchFn);
+  if (!upstream.ok) { upstream.body?.resume?.(); return null; }
+  const data = await upstream.json();
+  const textOut = data?.output;
+  return (typeof textOut === 'string' && textOut.trim()) ? textOut : null;
 }
 
 async function request(url, options = {}, timeoutMs = 15000, fetchFn = fetch) {
@@ -515,23 +540,15 @@ function createApp({ env = process.env, fetchFn = fetch, state = { prompt: '' } 
   // Non-streaming provider call, for /sim/chat and the optional Agent Zero
   // LLM pass. Same provider chain as chatCompletion; returns the full text
   // instead of piping a stream, so Agent Zero can check it before reply.
-  async function completeChat({ model = 'deepseek-chat', messages }) {
+  async function completeChat({ model = 'mimo', messages }) {
     for (const name of providerOrder(model)) {
       const provider = PROVIDERS[name];
-      const key = env[provider.env];
+      const key = providerKey(provider, env);
       if (!key) continue;
       try {
         if (provider.type === 'deepai') {
-          const prompt = (messages || []).map((m) => `${m.role}: ${typeof m.content === 'string' ? m.content : ''}`).join('\n\n');
-          const upstream = await request(provider.url, {
-            method: 'POST',
-            headers: { 'api-key': key, 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: `text=${encodeURIComponent(prompt)}`,
-          }, 90000, fetchFn);
-          if (!upstream.ok) { upstream.body?.resume(); continue; }
-          const data = await upstream.json();
-          const textOut = data?.output;
-          if (typeof textOut !== 'string' || !textOut.trim()) continue;
+          const textOut = await callDeepAI(provider, key, messages, fetchFn);
+          if (!textOut) continue;
           return { ok: true, provider: name, model: 'deepai-text-generator', text: textOut };
         }
         const upstream = await request(provider.url, {
@@ -578,7 +595,7 @@ function createApp({ env = process.env, fetchFn = fetch, state = { prompt: '' } 
     const checked = validateChatBody(req.body);
     if (checked.error) return res.status(checked.status).json({ error: checked.error });
     const { messages } = checked;
-    const model = typeof req.body.model === 'string' ? req.body.model : 'deepseek-chat';
+    const model = typeof req.body.model === 'string' ? req.body.model : 'mimo';
     if (!state.intellect || !state.intellect.loaded) return res.status(503).json({ error: 'Sim intellect is not loaded yet' });
     if (!state.prompt) return res.status(503).json({ error: 'Roger Sim knowledge is not loaded' });
     if (!simChatGuard.takeDaily()) return res.status(429).json({ error: 'Roger Sim has reached its daily limit; please try again tomorrow' });
@@ -651,7 +668,7 @@ function createApp({ env = process.env, fetchFn = fetch, state = { prompt: '' } 
   async function chatCompletion(req, res, { pagePersona = '' } = {}) {
     if (env.BRIDGE_TOKEN && req.get('authorization') !== `Bearer ${env.BRIDGE_TOKEN}`) return res.status(401).json({ error: 'Unauthorized' });
     if (!state.prompt) return res.status(503).json({ error: 'Roger Sim knowledge is not loaded' });
-    const { model = 'deepseek-chat', messages, stream = false } = req.body || {};
+    const { model = 'mimo', messages, stream = false } = req.body || {};
     if (!Array.isArray(messages) || !messages.length || messages.some(message => !message || typeof message !== 'object' || !['system', 'developer', 'user', 'assistant', 'tool'].includes(message.role))) {
       return res.status(400).json({ error: 'A nonempty messages array with valid roles is required' });
     }
@@ -662,21 +679,14 @@ function createApp({ env = process.env, fetchFn = fetch, state = { prompt: '' } 
     const preparedMessages = [{ role: 'system', content: systemContent + personaBlock }, ...messages];
     for (const name of providerOrder(model)) {
       const provider = PROVIDERS[name];
-      const key = env[provider.env];
+      const key = providerKey(provider, env);
       if (!key) continue;
       try {
         if (provider.type === 'deepai') {
           if (stream) continue;
-          const prompt = preparedMessages.map((m) => `${m.role}: ${typeof m.content === 'string' ? m.content : ''}`).join('\n\n');
-          const upstream = await request(provider.url, {
-            method: 'POST',
-            headers: { 'api-key': key, 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: `text=${encodeURIComponent(prompt)}`,
-          }, 90000, fetchFn);
-          if (!upstream.ok) { upstream.body?.resume(); continue; }
-          const data = await upstream.json();
-          const textOut = data?.output;
-          if (typeof textOut !== 'string' || !textOut.trim()) continue;
+          const textOut = await callDeepAI(provider, key, preparedMessages, fetchFn);
+          if (!textOut) continue;
+          res.set('Cache-Control', 'no-store');
           return res.json({
             id: 'deepai-completion',
             object: 'chat.completion',
@@ -747,7 +757,7 @@ function createApp({ env = process.env, fetchFn = fetch, state = { prompt: '' } 
     if (!proxyChatGuard.takeDaily()) return res.status(429).json({ error: 'Roger Sim has reached its daily limit; please try again tomorrow' });
     if (env.BRIDGE_TOKEN) req.headers.authorization = `Bearer ${env.BRIDGE_TOKEN}`;
     else delete req.headers.authorization;
-    req.body = { model: typeof body.model === 'string' ? body.model : 'deepseek-chat', messages: checked.messages, stream: body.stream === true };
+    req.body = { model: typeof body.model === 'string' ? body.model : 'mimo', messages: checked.messages, stream: body.stream === true };
     return chatCompletion(req, res, { pagePersona: checked.persona });
   });
 
@@ -808,11 +818,17 @@ function createApp({ env = process.env, fetchFn = fetch, state = { prompt: '' } 
     if (simDay.count >= SIM_LIMITS.dailyCap) return res.status(429).json({ error: 'The free Sim relay has reached its daily limit; please try again tomorrow or use your own AI' });
     simDay.count += 1;
     const preparedMessages = [{ role: 'system', content: `${SIM_SAFETY_HEADER}\n\n${persona}` }, ...messages.map(m => ({ role: m.role, content: m.content }))];
-    for (const name of providerOrder('deepseek-chat')) {
+    for (const name of providerOrder()) {
       const provider = PROVIDERS[name];
-      const key = env[provider.env];
+      const key = providerKey(provider, env);
       if (!key) continue;
       try {
+        if (provider.type === 'deepai') {
+          const textOut = await callDeepAI(provider, key, preparedMessages, fetchFn);
+          if (!textOut) continue;
+          res.set('Cache-Control', 'no-store');
+          return res.json({ relay: 'proxy/sim', choices: [{ index: 0, message: { role: 'assistant', content: textOut }, finish_reason: 'stop' }] });
+        }
         const upstream = await request(provider.url, {
           method: 'POST',
           headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
@@ -941,5 +957,5 @@ async function start() {
 }
 
 if (require.main === module) start();
-module.exports = { createApp, loadPrompt, loadKnowledge, buildSystemPrompt, buildSimSystemPrompt, retrieveSections, retrieveDirectory, retrievePublicMind, retrievePrivateSecrets, splitSections, COGNITIVE_PROCESS, providerOrder, resolveSimAccess, accessTable, loadPublicMind, loadPrivateSecrets, loadPrivateLifeWithRetry, privateLife, simIntellect, agentZero, simMemory };
+module.exports = { createApp, loadPrompt, loadKnowledge, buildSystemPrompt, buildSimSystemPrompt, retrieveSections, retrieveDirectory, retrievePublicMind, retrievePrivateSecrets, splitSections, COGNITIVE_PROCESS, PROVIDERS, providerOrder, providerKey, callDeepAI, resolveSimAccess, accessTable, loadPublicMind, loadPrivateSecrets, loadPrivateLifeWithRetry, privateLife, simIntellect, agentZero, simMemory };
 
