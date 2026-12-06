@@ -30,4 +30,4 @@ Added 2026-11-20 on Roger Keyserling's spoken yes (6:34 PM CT). Additive: `/prox
 
 ---
 
-Part of the [NextXus Federation](https://keywebco.github.io).
+Part of the [NextXus Federation](https://next-xus.net/).

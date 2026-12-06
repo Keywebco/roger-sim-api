@@ -11,7 +11,7 @@ const { Readable } = require('node:stream');
 const { createApp } = require('../server');
 
 const ROGER_MARKER = 'ROGER-SIM-OWN-PROMPT-MARKER';
-const ALLOWED = ['https://next-xus.net', 'https://next-xus.info', 'https://next-xus.biz', 'https://www.next-xus.biz', 'https://next-xus.org', 'https://next-xus.com', 'https://keywebco.github.io', 'http://localhost:8080', 'http://127.0.0.1:5500'];
+const ALLOWED = ['https://next-xus.net', 'https://next-xus.info', 'https://next-xus.biz', 'https://www.next-xus.biz', 'https://next-xus.org', 'http://localhost:8080', 'http://127.0.0.1:5500'];
 const ROUTES = ['/proxy/chat', '/sim/chat'];
 
 function stubFetch(calls) {
