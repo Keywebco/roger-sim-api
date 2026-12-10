@@ -56,10 +56,12 @@ function post(base, path, body) {
 const MSG = [{ role: 'user', content: 'hello' }];
 const PERSONA = 'You are Nurse Sim, a simulation of the role of a Registered Nurse.';
 
-test('chain: table order, models, and default MiMo first', () => {
-  assert.deepEqual(Object.keys(PROVIDERS), ['mimo', 'deepseek', 'gemini', 'grok', 'deepai']);
-  assert.deepEqual(providerOrder(), ['mimo', 'deepseek', 'gemini', 'grok', 'deepai']);
-  assert.deepEqual(providerOrder('mimo'), ['mimo', 'deepseek', 'gemini', 'grok', 'deepai']);
+test('chain: table order, models, and free-first default (OpenRouter free, then MiMo)', () => {
+  assert.deepEqual(Object.keys(PROVIDERS), ['mimo', 'deepseek', 'gemini', 'grok', 'deepai', 'openrouter']);
+  assert.deepEqual(providerOrder(), ['openrouter', 'mimo', 'deepseek', 'gemini', 'grok', 'deepai']);
+  assert.deepEqual(providerOrder('mimo'), ['openrouter', 'mimo', 'deepseek', 'gemini', 'grok', 'deepai']);
+  assert.deepEqual(providerOrder('auto', 'hard'), ['mimo', 'deepseek', 'gemini', 'grok', 'deepai', 'openrouter']);
+  assert.equal(PROVIDERS.openrouter.model, 'openrouter/free');
   assert.equal(PROVIDERS.grok.model, 'grok-4.7');
   assert.equal(PROVIDERS.grok.env, 'XAI_API_KEY');
   assert.equal(PROVIDERS.deepai.type, 'deepai');
