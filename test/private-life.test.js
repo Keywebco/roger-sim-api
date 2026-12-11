@@ -116,9 +116,9 @@ test('private life: the word roger is not a stopword, so questions about him ret
   assert.ok(retrieved.includes('Keyserling'));
 });
 
-test('private life: provider order is OpenRouter free, MiMo, DeepSeek, Gemini, Grok, DeepAI', () => {
-  assert.deepEqual(server.providerOrder(), ['openrouter', 'mimo', 'deepseek', 'gemini', 'grok', 'deepai']);
-  assert.deepEqual(server.providerOrder('gemini'), ['gemini', 'openrouter', 'mimo', 'deepseek', 'grok', 'deepai']);
+test('private life: provider order is OpenRouter free, MiMo, DeepSeek, Gemini', () => {
+  assert.deepEqual(server.providerOrder(), ['openrouter', 'mimo', 'deepseek', 'gemini']);
+  assert.deepEqual(server.providerOrder('gemini'), ['gemini', 'openrouter', 'mimo', 'deepseek']);
 });
 
 test('private life: sample Q and A uses CONTEXT-ONLY without disclosing specifics', () => {
