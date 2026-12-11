@@ -52,25 +52,21 @@ const PROVIDERS = {
   // DEEPSEEK_GENERIC_API_KEY is the older Roger Sim name, still read as a fallback.
   deepseek: { url: 'https://api.deepseek.com/v1/chat/completions', env: 'DEEPSEEK_API_KEY', envFallback: 'DEEPSEEK_GENERIC_API_KEY', model: 'deepseek-chat', type: 'openai' },
   gemini: { url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', env: 'GEMINI_API_KEY', model: 'gemini-2.5-pro', type: 'openai' },
-  grok: { url: 'https://api.x.ai/v1/chat/completions', env: 'XAI_API_KEY', model: 'grok-4.7', type: 'openai' },
-  deepai: { url: 'https://api.deepai.org/api/text-generator', env: 'DEEPAI_API_KEY', model: null, type: 'deepai' },
   // OpenRouter FREE router (Roger via Pontus, Dec 10, 2026): easy tasks try this first and spend $0.
   // 'openrouter/free' only ever picks free models. A daily free cap (429), 402, 403, 5xx or an empty
   // reply fails over to the next provider, so the chain never fails closed. Reasoning is asked off.
   openrouter: { url: 'https://openrouter.ai/api/v1/chat/completions', env: 'OPENROUTER_API_KEY', model: 'openrouter/free', type: 'openai',
     headers: { 'HTTP-Referer': 'https://next-xus.net', 'X-Title': 'Next-Xus Federation Sim' }, extraBody: { reasoning: { enabled: false } } }
 };
-// Free-first: OpenRouter free, then MiMo, DeepSeek, Gemini, Grok, DeepAI. A hard task (body.difficulty === 'hard')
+// Free-first: OpenRouter free, then MiMo, DeepSeek, Gemini. Grok/xAI and DeepAI were removed (Roger, Dec 11, 2026: Federation AIs never use Grok). A hard task (body.difficulty === 'hard')
 // moves OpenRouter free to the end so MiMo/DeepSeek answer first.
-const DEFAULT_PROVIDER_ORDER = ['openrouter', 'mimo', 'deepseek', 'gemini', 'grok', 'deepai'];
+const DEFAULT_PROVIDER_ORDER = ['openrouter', 'mimo', 'deepseek', 'gemini'];
 
 function providerOrder(model, difficulty) {
   const requested = String(model || '').toLowerCase();
   // Only an explicit non-default model pins a provider first. '', 'auto' and 'mimo' (the old default) mean free-first routing.
   const alias = requested === 'deepseek-chat' || requested === 'deepseek' ? 'deepseek'
     : requested === 'gemini' || requested === 'gemini-pro' ? 'gemini'
-    : requested === 'grok' || requested === 'grok-4.7' || requested === 'grok-3-mini' || requested === 'xai' ? 'grok'
-    : requested === 'deepai' ? 'deepai'
     : requested === 'openrouter' || requested === 'openrouter/free' ? 'openrouter'
     : null;
   if (alias && DEFAULT_PROVIDER_ORDER.includes(alias)) return [alias, ...DEFAULT_PROVIDER_ORDER.filter((name) => name !== alias)];
@@ -91,23 +87,6 @@ function providerBody(provider, fields) {
 // then the legacy fallback name if the provider declares one. Never logged.
 function providerKey(provider, env = process.env) {
   return env[provider.env] || (provider.envFallback ? env[provider.envFallback] : '') || '';
-}
-
-// DeepAI is the one leg that is not OpenAI-compatible: it takes a form field
-// `text` (sent url-encoded, which node-fetch v2 supports; a global FormData
-// object is NOT serialized by node-fetch v2) with an `api-key` header and
-// answers {"output": "..."}. Returns the text, or null on any failure.
-async function callDeepAI(provider, key, messages, fetchFn = fetch, timeoutMs = 90000) {
-  const prompt = (messages || []).map((m) => `${m.role}: ${typeof m.content === 'string' ? m.content : ''}`).join('\n\n');
-  const upstream = await request(provider.url, {
-    method: 'POST',
-    headers: { 'api-key': key, 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: `text=${encodeURIComponent(prompt)}`,
-  }, timeoutMs, fetchFn);
-  if (!upstream.ok) { upstream.body?.resume?.(); return null; }
-  const data = await upstream.json();
-  const textOut = data?.output;
-  return (typeof textOut === 'string' && textOut.trim()) ? textOut : null;
 }
 
 async function request(url, options = {}, timeoutMs = 15000, fetchFn = fetch) {
@@ -564,11 +543,6 @@ function createApp({ env = process.env, fetchFn = fetch, state = { prompt: '' } 
       const key = providerKey(provider, env);
       if (!key) continue;
       try {
-        if (provider.type === 'deepai') {
-          const textOut = await callDeepAI(provider, key, messages, fetchFn);
-          if (!textOut) continue;
-          return { ok: true, provider: name, model: 'deepai-text-generator', text: textOut };
-        }
         const upstream = await request(provider.url, {
           method: 'POST',
           headers: providerHeaders(provider, key),
@@ -700,18 +674,6 @@ function createApp({ env = process.env, fetchFn = fetch, state = { prompt: '' } 
       const key = providerKey(provider, env);
       if (!key) continue;
       try {
-        if (provider.type === 'deepai') {
-          if (stream) continue;
-          const textOut = await callDeepAI(provider, key, preparedMessages, fetchFn);
-          if (!textOut) continue;
-          res.set('Cache-Control', 'no-store');
-          return res.json({
-            id: 'deepai-completion',
-            object: 'chat.completion',
-            choices: [{ index: 0, message: { role: 'assistant', content: textOut }, finish_reason: 'stop' }],
-            model: 'deepai-text-generator',
-          });
-        }
         const upstream = await request(provider.url, {
           method: 'POST',
           headers: providerHeaders(provider, key),
@@ -849,12 +811,6 @@ function createApp({ env = process.env, fetchFn = fetch, state = { prompt: '' } 
       const key = providerKey(provider, env);
       if (!key) continue;
       try {
-        if (provider.type === 'deepai') {
-          const textOut = await callDeepAI(provider, key, preparedMessages, fetchFn);
-          if (!textOut) continue;
-          res.set('Cache-Control', 'no-store');
-          return res.json({ relay: 'proxy/sim', choices: [{ index: 0, message: { role: 'assistant', content: textOut }, finish_reason: 'stop' }] });
-        }
         const upstream = await request(provider.url, {
           method: 'POST',
           headers: providerHeaders(provider, key),
@@ -983,5 +939,5 @@ async function start() {
 }
 
 if (require.main === module) start();
-module.exports = { createApp, loadPrompt, loadKnowledge, buildSystemPrompt, buildSimSystemPrompt, retrieveSections, retrieveDirectory, retrievePublicMind, retrievePrivateSecrets, splitSections, COGNITIVE_PROCESS, PROVIDERS, providerOrder, providerHeaders, providerBody, providerKey, callDeepAI, resolveSimAccess, accessTable, loadPublicMind, loadPrivateSecrets, loadPrivateLifeWithRetry, privateLife, simIntellect, agentZero, simMemory };
+module.exports = { createApp, loadPrompt, loadKnowledge, buildSystemPrompt, buildSimSystemPrompt, retrieveSections, retrieveDirectory, retrievePublicMind, retrievePrivateSecrets, splitSections, COGNITIVE_PROCESS, PROVIDERS, providerOrder, providerHeaders, providerBody, providerKey, resolveSimAccess, accessTable, loadPublicMind, loadPrivateSecrets, loadPrivateLifeWithRetry, privateLife, simIntellect, agentZero, simMemory };
 
