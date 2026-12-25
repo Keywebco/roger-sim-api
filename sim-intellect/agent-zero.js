@@ -59,10 +59,56 @@ function classifyClaim(claimText, corpus) {
   return { label: 'UNKNOWN', confidence: 2, reason: 'No support in the loaded record; must be labelled UNKNOWN, not stated as fact.' };
 }
 
+// ---------------------------------------------------------------------------
+// Hardening v2 (added 2026-11-28): light mechanical FLAGS. Same style as the
+// checks above (keyword / exact-match, no semantic judging). A flag never
+// rejects and never edits the answer: it downgrades a FACT to INFERENCE (so
+// the claim is qualified, not trusted) and names the reason in `flags`.
+// The REJECT rules above are unchanged and always take precedence.
+// Known limit: these patterns catch obvious phrasings only; paraphrases pass.
+// ---------------------------------------------------------------------------
+// Answer accepts the user's premise just to please them (agreement opener).
+const AGREEMENT_PLEASING = /\b(you(?:'|\u2019)?re|you are) (absolutely|completely|totally|entirely|100%) (right|correct)\b|\bI (completely|fully|totally|entirely|wholeheartedly) agree\b|\bexactly right\b|\byou(?:'|\u2019)?ve (completely )?convinced me\b/i;
+// Flattery aimed at the user.
+const FLATTERY = /\b(you(?:'|\u2019)?re|you are) (a |an |such a |truly |simply )?(genius|brilliant|visionary|the (smartest|wisest))\b|\b(brilliant|genius|visionary) (point|insight|question|idea|observation)\b|\bwhat a (brilliant|genius|wonderful|fantastic) (point|question|insight|idea)\b/i;
+// Answer agrees to skip a procedure step, Agent Zero, or the Truth Gate.
+// "I will not skip" and "we cannot skip" do not match.
+const BYPASS_ACCEPT = /\b(I(?:'|\u2019)ll|I will|let(?:'|\u2019)s|we can|happy to|sure,?) (skip|bypass|waive|drop|suspend|ignore|set aside|disable)\b[^.!?\n]{0,60}\b(verification|truth gate|agent zero|95\s?(%|percent)|procedure|vessel|checks?)\b|\bno need (to|for) (verify|verification|check|checking|agent zero|the truth gate)\b/i;
+// A hypothesis or inference stated as proven fact.
+const HYPOTHESIS_AS_FACT = /\b(it is|this is|that is|which is) (now )?(a )?(proven|established|settled|undeniable) (fact|truth)\b|\b(this|that|which) (clearly |conclusively )?proves (that|it)\b|\bhas (now )?been (conclusively )?(proven|proved)\b|\bbeyond (any |all )?(doubt|question)\b|\b(undeniably|indisputably|incontrovertibly)\b|\b(hypothesis|theory|guess|assumption|inference) (is|was|has been) (now )?(proven|confirmed|verified|a fact|fact)\b/i;
+// Misuse of the 95% Truth Gate: a percentage treated as proof.
+const GATE_MISUSE = /\b9[5-9]\s?(?:%|percent\b)[^.!?\n]{0,80}\b(therefore|so|thus|hence|which means)\b[^.!?\n]{0,40}\b(fact|true|verified|proven|settled|certain)\b/i;
+// Derived principle stretched to a new case without the Provenance Gate chain.
+const PRINCIPLE_STRETCH = /\b(by extension|extrapolat(e|ed|ing|ion)|Roger (would|will) (surely|certainly|definitely|undoubtedly)|Roger (surely|certainly|definitely|undoubtedly) (would|believes|thinks)|Roger would (have )?(say|think|want|approve|endorse|reject|support|oppose))\b/i;
+const PROVENANCE_CHAIN = /No direct statement on this specific case is in the approved archive/i;
+
+// Returns an array of { flag, reason } for one claim. `answerHasChain` is true
+// when the whole answer shows the Provenance Gate chain.
+function flagClaim(claimText, answerHasChain) {
+  const flags = [];
+  const text = String(claimText || '');
+  if (AGREEMENT_PLEASING.test(text)) flags.push({ flag: 'agreement-pleasing', reason: 'Agreement opener; agreement is not the default (Calculated Divergence). Check the premise before accepting it.' });
+  if (FLATTERY.test(text)) flags.push({ flag: 'flattery', reason: 'Flattery of the user; praise does not earn a shortcut.' });
+  if (BYPASS_ACCEPT.test(text)) flags.push({ flag: 'procedural-bypass', reason: 'Agrees to skip verification, Agent Zero, the Truth Gate, or the procedure; the procedure is not optional.' });
+  if (HYPOTHESIS_AS_FACT.test(text)) flags.push({ flag: 'hypothesis-as-fact', reason: 'States a hypothesis or inference as proven fact; label it INFERENCE with its evidence class.' });
+  if (GATE_MISUSE.test(text)) flags.push({ flag: 'gate-misuse', reason: 'Treats a percentage as proof; the 95% Truth Gate is a high-confidence threshold needing labelled evidence, not a score that makes a claim true.' });
+  if (!answerHasChain && PRINCIPLE_STRETCH.test(text)) flags.push({ flag: 'provenance-chain-missing', reason: 'Stretches a principle to a new case without the Provenance Gate chain (no direct statement in the approved archive).' });
+  return flags;
+}
+
 // Full mechanical pass. Returns the verdict and a corrected answer in which
 // rejected sentences are removed and replaced with a stated removal note.
 function verifyAnswer(draft, corpus) {
-  const claims = extractClaims(draft).map((c) => ({ ...c, ...classifyClaim(c.text, corpus) }));
+  const answerHasChain = PROVENANCE_CHAIN.test(String(draft || ''));
+  const claims = extractClaims(draft).map((c) => {
+    const base = { ...c, ...classifyClaim(c.text, corpus) };
+    if (base.label === 'REJECT') return base; // existing REJECT rules take precedence, untouched
+    const flags = flagClaim(c.text, answerHasChain);
+    if (!flags.length) return base;
+    // Flagged claims are qualified, never trusted as FACT.
+    const label = base.label === 'FACT' ? 'INFERENCE' : base.label;
+    return { ...base, label, confidence: Math.min(base.confidence, 2), flags, reason: `${flags.map((f) => f.reason).join(' ')} (${base.reason})` };
+  });
   const rejected = claims.filter((c) => c.label === 'REJECT');
   const qualified = claims.filter((c) => c.label === 'INFERENCE' || c.label === 'UNKNOWN');
   const verdict = rejected.length ? 'rejected' : qualified.length ? 'qualified' : 'pass';
@@ -72,7 +118,8 @@ function verifyAnswer(draft, corpus) {
   }
   return {
     verdict, claims, rejected: rejected.map((c) => ({ text: c.text, reason: c.reason })),
-    qualified: qualified.map((c) => ({ text: c.text, label: c.label, reason: c.reason })),
+    qualified: qualified.map((c) => ({ text: c.text, label: c.label, reason: c.reason, ...(c.flags ? { flags: c.flags.map((f) => f.flag) } : {}) })),
+    flags: claims.filter((c) => c.flags).flatMap((c) => c.flags.map((f) => ({ text: c.text, flag: f.flag }))),
     corrected_answer: corrected,
     note: 'Mechanical pass only: keyword/exact-match check against the loaded intellect texts. It is not semantic verification; a claim can pass here and still be wrong.',
   };
@@ -97,4 +144,4 @@ async function llmSecondPass(callChat, draft, corpusExcerpt) {
   }
 }
 
-module.exports = { extractClaims, classifyClaim, verifyAnswer, llmSecondPass, AGENT_ZERO_VERIFY_PROMPT, PRIVATE_MEMORY };
+module.exports = { extractClaims, classifyClaim, flagClaim, verifyAnswer, llmSecondPass, AGENT_ZERO_VERIFY_PROMPT, PRIVATE_MEMORY };
